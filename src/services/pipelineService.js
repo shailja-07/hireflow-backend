@@ -24,12 +24,13 @@ const advanceApplication = async ({ applicationId, actorId }) => {
     const result = await client.query(
       `SELECT id, stage
        FROM applications
-       WHERE id = $1 AND deleted_at IS NULL
+       WHERE id = $1
+         AND deleted_at IS NULL
        FOR UPDATE`,
       [applicationId]
     );
 
-    if (!result.rowCount) {
+    if (result.rowCount === 0) {
       throw createError("Application not found.", 404);
     }
 
@@ -45,24 +46,39 @@ const advanceApplication = async ({ applicationId, actorId }) => {
     const nextStage = STAGES[currentIndex + 1];
 
     if (!nextStage) {
-      throw createError("Application has already reached the final stage.");
+      throw createError(
+        "Application has already reached the final stage."
+      );
     }
 
-    await client.query(
+    const updateResult = await client.query(
       `UPDATE applications
        SET stage = $1,
            stage_changed_at = NOW(),
+           updated_at = NOW(),
            hired_at = CASE
              WHEN $1 = 'HIRED' THEN NOW()
              ELSE NULL
            END
-       WHERE id = $2`,
+       WHERE id = $2
+         AND deleted_at IS NULL
+       RETURNING id, stage, stage_changed_at, updated_at`,
       [nextStage, applicationId]
     );
 
+    if (updateResult.rowCount === 0) {
+      throw createError("Application could not be updated.", 409);
+    }
+
     await client.query(
       `INSERT INTO application_events
-       (application_id, actor_id, event_type, old_stage, new_stage)
+       (
+         application_id,
+         actor_id,
+         event_type,
+         old_stage,
+         new_stage
+       )
        VALUES ($1, $2, 'STAGE_CHANGED', $3, $4)`,
       [applicationId, actorId, currentStage, nextStage]
     );
@@ -70,9 +86,11 @@ const advanceApplication = async ({ applicationId, actorId }) => {
     await client.query("COMMIT");
 
     return {
-      applicationId,
+      applicationId: updateResult.rows[0].id,
       oldStage: currentStage,
-      newStage: nextStage
+      newStage: updateResult.rows[0].stage,
+      stageChangedAt: updateResult.rows[0].stage_changed_at,
+      updatedAt: updateResult.rows[0].updated_at
     };
   } catch (error) {
     await client.query("ROLLBACK");
@@ -95,12 +113,13 @@ const rejectApplication = async ({
     const result = await client.query(
       `SELECT id, stage
        FROM applications
-       WHERE id = $1 AND deleted_at IS NULL
+       WHERE id = $1
+         AND deleted_at IS NULL
        FOR UPDATE`,
       [applicationId]
     );
 
-    if (!result.rowCount) {
+    if (result.rowCount === 0) {
       throw createError("Application not found.", 404);
     }
 
@@ -110,20 +129,33 @@ const rejectApplication = async ({
       throw createError("Application is already rejected.");
     }
 
-    await client.query(
+    const updateResult = await client.query(
       `UPDATE applications
        SET stage = 'REJECTED',
            rejected_from_stage = $1,
            hired_at = NULL,
-           stage_changed_at = NOW()
-       WHERE id = $2`,
+           stage_changed_at = NOW(),
+           updated_at = NOW()
+       WHERE id = $2
+         AND deleted_at IS NULL
+       RETURNING id, stage, stage_changed_at, updated_at`,
       [currentStage, applicationId]
     );
 
+    if (updateResult.rowCount === 0) {
+      throw createError("Application could not be rejected.", 409);
+    }
+
     await client.query(
       `INSERT INTO application_events
-       (application_id, actor_id, event_type,
-        old_stage, new_stage, metadata)
+       (
+         application_id,
+         actor_id,
+         event_type,
+         old_stage,
+         new_stage,
+         metadata
+       )
        VALUES ($1, $2, 'REJECTED', $3, 'REJECTED', $4)`,
       [
         applicationId,
@@ -136,8 +168,12 @@ const rejectApplication = async ({
     await client.query("COMMIT");
 
     return {
-      applicationId,
-      rejectedFromStage: currentStage
+      applicationId: updateResult.rows[0].id,
+      oldStage: currentStage,
+      newStage: updateResult.rows[0].stage,
+      rejectedFromStage: currentStage,
+      stageChangedAt: updateResult.rows[0].stage_changed_at,
+      updatedAt: updateResult.rows[0].updated_at
     };
   } catch (error) {
     await client.query("ROLLBACK");
@@ -159,12 +195,13 @@ const reinstateApplication = async ({
     const result = await client.query(
       `SELECT id, stage, rejected_from_stage
        FROM applications
-       WHERE id = $1 AND deleted_at IS NULL
+       WHERE id = $1
+         AND deleted_at IS NULL
        FOR UPDATE`,
       [applicationId]
     );
 
-    if (!result.rowCount) {
+    if (result.rowCount === 0) {
       throw createError("Application not found.", 404);
     }
 
@@ -174,28 +211,42 @@ const reinstateApplication = async ({
       application.stage !== "REJECTED" ||
       !application.rejected_from_stage
     ) {
-      throw createError("Only rejected applications can be reinstated.");
+      throw createError(
+        "Only rejected applications can be reinstated."
+      );
     }
 
     const previousStage = application.rejected_from_stage;
 
-    await client.query(
+    const updateResult = await client.query(
       `UPDATE applications
        SET stage = $1,
            rejected_from_stage = NULL,
            stage_changed_at = NOW(),
+           updated_at = NOW(),
            hired_at = CASE
              WHEN $1 = 'HIRED' THEN NOW()
              ELSE NULL
            END
-       WHERE id = $2`,
+       WHERE id = $2
+         AND deleted_at IS NULL
+       RETURNING id, stage, stage_changed_at, updated_at`,
       [previousStage, applicationId]
     );
 
+    if (updateResult.rowCount === 0) {
+      throw createError("Application could not be reinstated.", 409);
+    }
+
     await client.query(
       `INSERT INTO application_events
-       (application_id, actor_id, event_type,
-        old_stage, new_stage)
+       (
+         application_id,
+         actor_id,
+         event_type,
+         old_stage,
+         new_stage
+       )
        VALUES ($1, $2, 'REINSTATED', 'REJECTED', $3)`,
       [applicationId, actorId, previousStage]
     );
@@ -203,8 +254,12 @@ const reinstateApplication = async ({
     await client.query("COMMIT");
 
     return {
-      applicationId,
-      restoredStage: previousStage
+      applicationId: updateResult.rows[0].id,
+      oldStage: "REJECTED",
+      newStage: updateResult.rows[0].stage,
+      restoredStage: updateResult.rows[0].stage,
+      stageChangedAt: updateResult.rows[0].stage_changed_at,
+      updatedAt: updateResult.rows[0].updated_at
     };
   } catch (error) {
     await client.query("ROLLBACK");
