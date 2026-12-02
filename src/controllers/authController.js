@@ -1,3 +1,4 @@
+
 const crypto = require("crypto");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
@@ -11,7 +12,7 @@ const cookieOptions = {
   secure: config.nodeEnv === "production",
   sameSite: config.nodeEnv === "production" ? "none" : "lax",
   maxAge: config.cookieMaxAge,
-  path: "/"
+  path: "/",
 };
 
 const createToken = (user, jti) => {
@@ -23,7 +24,7 @@ const createToken = (user, jti) => {
       expiresIn: config.jwtExpiresIn,
       issuer: config.jwtIssuer,
       audience: config.jwtAudience,
-      jwtid: jti
+      jwtid: jti,
     }
   );
 };
@@ -37,18 +38,19 @@ const login = async (req, res) => {
       message: "Validation failed",
       errors: validation.error.issues.map((issue) => ({
         field: issue.path.join("."),
-        message: issue.message
-      }))
+        message: issue.message,
+      })),
     });
   }
 
   const { email, password } = validation.data;
+
   const user = await authService.findUserByEmail(email);
 
   if (!user || !user.is_active) {
     return res.status(401).json({
       success: false,
-      message: "Invalid email or password"
+      message: "Invalid email or password",
     });
   }
 
@@ -60,7 +62,7 @@ const login = async (req, res) => {
   if (!passwordMatches) {
     return res.status(401).json({
       success: false,
-      message: "Invalid email or password"
+      message: "Invalid email or password",
     });
   }
 
@@ -84,9 +86,12 @@ const login = async (req, res) => {
         id: user.id,
         name: user.name,
         email: user.email,
-        role: user.role
-      }
-    }
+        role: user.role,
+        is_active: user.is_active,
+        created_at: user.created_at,
+        updated_at: user.updated_at,
+      },
+    },
   });
 };
 
@@ -99,7 +104,7 @@ const logout = async (req, res) => {
         algorithms: ["HS256"],
         issuer: config.jwtIssuer,
         audience: config.jwtAudience,
-        ignoreExpiration: true
+        ignoreExpiration: true,
       });
 
       if (decoded.jti) {
@@ -114,12 +119,12 @@ const logout = async (req, res) => {
     httpOnly: true,
     secure: config.nodeEnv === "production",
     sameSite: config.nodeEnv === "production" ? "none" : "lax",
-    path: "/"
+    path: "/",
   });
 
   return res.status(200).json({
     success: true,
-    message: "Logout successful"
+    message: "Logout successful",
   });
 };
 
@@ -127,13 +132,13 @@ const getCurrentUser = (req, res) => {
   return res.status(200).json({
     success: true,
     data: {
-      user: req.user
-    }
+      user: req.user,
+    },
   });
 };
 
 module.exports = {
   login,
   logout,
-  getCurrentUser
+  getCurrentUser,
 };

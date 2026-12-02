@@ -1,8 +1,17 @@
+
 const db = require("../../database/db");
 
 const findUserByEmail = async (email) => {
   const result = await db.query(
-    `SELECT id, name, email, password_hash, role, is_active
+    `SELECT
+       id,
+       name,
+       email,
+       password_hash,
+       role,
+       is_active,
+       created_at,
+       updated_at
      FROM users
      WHERE LOWER(email) = LOWER($1)
      LIMIT 1`,
@@ -22,7 +31,14 @@ const createSession = async (jti, userId, expiresAt) => {
 
 const findActiveSessionUser = async (jti, userId) => {
   const result = await db.query(
-    `SELECT u.id, u.name, u.email, u.role
+    `SELECT
+       u.id,
+       u.name,
+       u.email,
+       u.role,
+       u.is_active,
+       u.created_at,
+       u.updated_at
      FROM auth_sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.jti = $1
@@ -51,5 +67,5 @@ module.exports = {
   findUserByEmail,
   createSession,
   findActiveSessionUser,
-  revokeSession
+  revokeSession,
 };
